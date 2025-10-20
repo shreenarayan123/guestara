@@ -1,178 +1,126 @@
 /**
- * Validation middleware for request data
+ * Validation middleware using Zod for request data
  */
+const { z } = require('zod');
+
+// MongoDB ObjectId validation
+const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid ObjectId format");
+
+// URL validation
+const urlSchema = z.string().url("Must be a valid URL");
+
+// Tax type enum
+const taxTypeSchema = z.enum(['percentage', 'fixed']);
+
+// Base schemas
+const categorySchema = z.object({
+  name: z.string().min(2, "Name must be at least 2 characters long").max(100, "Name must be at most 100 characters long"),
+  image: urlSchema,
+  description: z.string().min(10, "Description must be at least 10 characters long").max(500, "Description must be at most 500 characters long"),
+  taxApplicability: z.boolean(),
+  tax: z.number().min(0, "Tax must be non-negative").max(100, "Tax must be at most 100").optional(),
+  taxType: taxTypeSchema.optional()
+}).refine((data) => {
+  if (data.taxApplicability) {
+    return data.tax !== undefined && data.taxType !== undefined;
+  }
+  return true;
+}, {
+  message: "Tax and taxType are required when taxApplicability is true"
+});
+
+const subcategorySchema = z.object({
+  name: z.string().min(2, "Name must be at least 2 characters long").max(100, "Name must be at most 100 characters long"),
+  image: urlSchema,
+  description: z.string().min(10, "Description must be at least 10 characters long").max(500, "Description must be at most 500 characters long"),
+  categoryId: objectIdSchema,
+  taxApplicability: z.boolean().optional(),
+  tax: z.number().min(0, "Tax must be non-negative").max(100, "Tax must be at most 100").optional(),
+  taxType: taxTypeSchema.optional()
+}).refine((data) => {
+  if (data.taxApplicability === true) {
+    return data.tax !== undefined && data.taxType !== undefined;
+  }
+  return true;
+}, {
+  message: "Tax and taxType are required when taxApplicability is true"
+});
+
+const itemSchema = z.object({
+  name: z.string().min(2, "Name must be at least 2 characters long").max(100, "Name must be at most 100 characters long"),
+  image: urlSchema,
+  description: z.string().min(10, "Description must be at least 10 characters long").max(500, "Description must be at most 500 characters long"),
+  categoryId: objectIdSchema,
+  subcategoryId: objectIdSchema.optional().nullable(),
+  taxApplicability: z.boolean(),
+  tax: z.number().min(0, "Tax must be non-negative").max(100, "Tax must be at most 100").optional(),
+  taxType: taxTypeSchema.optional(),
+  baseAmount: z.number().min(0, "Base amount must be non-negative"),
+  discount: z.number().min(0, "Discount must be non-negative").optional()
+}).refine((data) => {
+  if (data.taxApplicability) {
+    return data.tax !== undefined && data.taxType !== undefined;
+  }
+  return true;
+}, {
+  message: "Tax and taxType are required when taxApplicability is true"
+}).refine((data) => {
+  if (data.discount !== undefined && data.baseAmount !== undefined) {
+    return data.discount <= data.baseAmount;
+  }
+  return true;
+}, {
+  message: "Discount cannot be greater than base amount"
+});
+
+// Partial schemas for PATCH operations
+const categoryPartialSchema = categorySchema.partial();
+const subcategoryPartialSchema = subcategorySchema.partial();
+const itemPartialSchema = itemSchema.partial();
+
+/**
+ * Generic validation middleware factory
+ */
+const createValidationMiddleware = (schema) => {
+  return (req, res, next) => {
+    try {
+      schema.parse(req.body);
+      next();
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const errors = error.errors.map(err => 
+          `${err.path.join('.')}: ${err.message}`
+        );
+        return res.status(400).json({
+          success: false,
+          message: 'Validation failed',
+          errors
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        message: 'Internal validation error',
+        errors: [error.message]
+      });
+    }
+  };
+};
 
 /**
  * Validate Category data
  */
-const validateCategory = (req, res, next) => {
-  const { name, image, description, taxApplicability, tax, taxType } = req.body;
-  const errors = [];
+const validateCategory = createValidationMiddleware(categorySchema);
 
-  // Name validation
-  if (!name || typeof name !== 'string' || name.trim().length < 2) {
-    errors.push('Name is required and must be at least 2 characters long');
-  }
-
-  // Image validation
-  if (!image || typeof image !== 'string' || !/^https?:\/\/.+/.test(image)) {
-    errors.push('Valid image URL is required');
-  }
-
-  // Description validation
-  if (!description || typeof description !== 'string' || description.trim().length < 10) {
-    errors.push('Description is required and must be at least 10 characters long');
-  }
-
-  // Tax applicability validation
-  if (taxApplicability === undefined || typeof taxApplicability !== 'boolean') {
-    errors.push('Tax applicability is required and must be a boolean');
-  }
-
-  // Tax validation (only if tax is applicable)
-  if (taxApplicability === true) {
-    if (tax === undefined || tax === null || typeof tax !== 'number' || tax < 0 || tax > 100) {
-      errors.push('Tax is required when applicable and must be between 0 and 100');
-    }
-    if (!taxType || !['percentage', 'fixed'].includes(taxType)) {
-      errors.push('Tax type is required when tax is applicable and must be either "percentage" or "fixed"');
-    }
-  }
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed',
-      errors
-    });
-  }
-
-  next();
-};
 
 /**
  * Validate SubCategory data
  */
-const validateSubCategory = (req, res, next) => {
-  const { name, image, description, categoryId, taxApplicability, tax, taxType } = req.body;
-  const errors = [];
-
-  // Name validation
-  if (!name || typeof name !== 'string' || name.trim().length < 2) {
-    errors.push('Name is required and must be at least 2 characters long');
-  }
-
-  // Image validation
-  if (!image || typeof image !== 'string' || !/^https?:\/\/.+/.test(image)) {
-    errors.push('Valid image URL is required');
-  }
-
-  // Description validation
-  if (!description || typeof description !== 'string' || description.trim().length < 10) {
-    errors.push('Description is required and must be at least 10 characters long');
-  }
-
-  // Category ID validation
-  if (!categoryId || typeof categoryId !== 'string' || !categoryId.match(/^[0-9a-fA-F]{24}$/)) {
-    errors.push('Valid category ID is required');
-  }
-
-  // Tax validation (only if explicitly set to true)
-  if (taxApplicability === true) {
-    if (tax === undefined || tax === null || typeof tax !== 'number' || tax < 0 || tax > 100) {
-      errors.push('Tax is required when applicable and must be between 0 and 100');
-    }
-    if (!taxType || !['percentage', 'fixed'].includes(taxType)) {
-      errors.push('Tax type is required when tax is applicable and must be either "percentage" or "fixed"');
-    }
-  }
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed',
-      errors
-    });
-  }
-
-  next();
-};
+const validateSubCategory = createValidationMiddleware(subcategorySchema);
 
 /**
  * Validate Item data
  */
-const validateItem = (req, res, next) => {
-  const { 
-    name, image, description, categoryId, subcategoryId, 
-    taxApplicability, tax, taxType, baseAmount, discount 
-  } = req.body;
-  const errors = [];
-
-  // Name validation
-  if (!name || typeof name !== 'string' || name.trim().length < 2) {
-    errors.push('Name is required and must be at least 2 characters long');
-  }
-
-  // Image validation
-  if (!image || typeof image !== 'string' || !/^https?:\/\/.+/.test(image)) {
-    errors.push('Valid image URL is required');
-  }
-
-  // Description validation
-  if (!description || typeof description !== 'string' || description.trim().length < 10) {
-    errors.push('Description is required and must be at least 10 characters long');
-  }
-
-  // Category ID validation
-  if (!categoryId || typeof categoryId !== 'string' || !categoryId.match(/^[0-9a-fA-F]{24}$/)) {
-    errors.push('Valid category ID is required');
-  }
-
-  // Subcategory ID validation (optional)
-  if (subcategoryId && (!subcategoryId.match(/^[0-9a-fA-F]{24}$/))) {
-    errors.push('Subcategory ID must be a valid ObjectId if provided');
-  }
-
-  // Tax applicability validation
-  if (taxApplicability === undefined || typeof taxApplicability !== 'boolean') {
-    errors.push('Tax applicability is required and must be a boolean');
-  }
-
-  // Tax validation (only if tax is applicable)
-  if (taxApplicability === true) {
-    if (tax === undefined || tax === null || typeof tax !== 'number' || tax < 0 || tax > 100) {
-      errors.push('Tax is required when applicable and must be between 0 and 100');
-    }
-    if (!taxType || !['percentage', 'fixed'].includes(taxType)) {
-      errors.push('Tax type is required when tax is applicable and must be either "percentage" or "fixed"');
-    }
-  }
-
-  // Base amount validation
-  if (baseAmount === undefined || baseAmount === null || typeof baseAmount !== 'number' || baseAmount < 0) {
-    errors.push('Base amount is required and must be a positive number');
-  }
-
-  // Discount validation
-  if (discount !== undefined) {
-    if (typeof discount !== 'number' || discount < 0) {
-      errors.push('Discount must be a positive number');
-    }
-    if (baseAmount && discount > baseAmount) {
-      errors.push('Discount cannot be greater than base amount');
-    }
-  }
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed',
-      errors
-    });
-  }
-
-  next();
-};
+const validateItem = createValidationMiddleware(itemSchema);
 
 /**
  * Validation middleware for partial updates (PATCH requests)
@@ -181,217 +129,17 @@ const validateItem = (req, res, next) => {
 /**
  * Validate Category data for partial updates
  */
-const validateCategoryPartial = (req, res, next) => {
-  const { name, image, description, taxApplicability, tax, taxType } = req.body;
-  const errors = [];
-
-  // Name validation (only if provided)
-  if (name !== undefined) {
-    if (!name || typeof name !== 'string' || name.trim().length < 2) {
-      errors.push('Name must be at least 2 characters long if provided');
-    }
-  }
-
-  // Image validation (only if provided)
-  if (image !== undefined) {
-    if (!image || typeof image !== 'string' || !/^https?:\/\/.+/.test(image)) {
-      errors.push('Image must be a valid URL if provided');
-    }
-  }
-
-  // Description validation (only if provided)
-  if (description !== undefined) {
-    if (!description || typeof description !== 'string' || description.trim().length < 10) {
-      errors.push('Description must be at least 10 characters long if provided');
-    }
-  }
-
-  // Tax applicability validation (only if provided)
-  if (taxApplicability !== undefined) {
-    if (typeof taxApplicability !== 'boolean') {
-      errors.push('Tax applicability must be a boolean if provided');
-    }
-  }
-
-  // Tax validation (only if tax is applicable)
-  if (taxApplicability === true || (taxApplicability === undefined && tax !== undefined)) {
-    if (tax !== undefined) {
-      if (typeof tax !== 'number' || tax < 0 || tax > 100) {
-        errors.push('Tax must be between 0 and 100 when applicable');
-      }
-    }
-    if (taxType !== undefined) {
-      if (!['percentage', 'fixed'].includes(taxType)) {
-        errors.push('Tax type must be either "percentage" or "fixed"');
-      }
-    }
-  }
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed',
-      errors
-    });
-  }
-
-  next();
-};
+const validateCategoryPartial = createValidationMiddleware(categoryPartialSchema);
 
 /**
  * Validate SubCategory data for partial updates
  */
-const validateSubCategoryPartial = (req, res, next) => {
-  const { name, image, description, categoryId, taxApplicability, tax, taxType } = req.body;
-  const errors = [];
-
-  // Name validation (only if provided)
-  if (name !== undefined) {
-    if (!name || typeof name !== 'string' || name.trim().length < 2) {
-      errors.push('Name must be at least 2 characters long if provided');
-    }
-  }
-
-  // Image validation (only if provided)
-  if (image !== undefined) {
-    if (!image || typeof image !== 'string' || !/^https?:\/\/.+/.test(image)) {
-      errors.push('Image must be a valid URL if provided');
-    }
-  }
-
-  // Description validation (only if provided)
-  if (description !== undefined) {
-    if (!description || typeof description !== 'string' || description.trim().length < 10) {
-      errors.push('Description must be at least 10 characters long if provided');
-    }
-  }
-
-  // Category ID validation (only if provided)
-  if (categoryId !== undefined) {
-    if (!categoryId || typeof categoryId !== 'string' || !categoryId.match(/^[0-9a-fA-F]{24}$/)) {
-      errors.push('Category ID must be a valid ObjectId if provided');
-    }
-  }
-
-  // Tax validation (only if explicitly set to true)
-  if (taxApplicability === true || (taxApplicability === undefined && tax !== undefined)) {
-    if (tax !== undefined) {
-      if (typeof tax !== 'number' || tax < 0 || tax > 100) {
-        errors.push('Tax must be between 0 and 100 when applicable');
-      }
-    }
-    if (taxType !== undefined) {
-      if (!['percentage', 'fixed'].includes(taxType)) {
-        errors.push('Tax type must be either "percentage" or "fixed"');
-      }
-    }
-  }
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed',
-      errors
-    });
-  }
-
-  next();
-};
+const validateSubCategoryPartial = createValidationMiddleware(subcategoryPartialSchema);
 
 /**
  * Validate Item data for partial updates
  */
-const validateItemPartial = (req, res, next) => {
-  const { 
-    name, image, description, categoryId, subcategoryId, 
-    taxApplicability, tax, taxType, baseAmount, discount 
-  } = req.body;
-  const errors = [];
-
-  // Name validation (only if provided)
-  if (name !== undefined) {
-    if (!name || typeof name !== 'string' || name.trim().length < 2) {
-      errors.push('Name must be at least 2 characters long if provided');
-    }
-  }
-
-  // Image validation (only if provided)
-  if (image !== undefined) {
-    if (!image || typeof image !== 'string' || !/^https?:\/\/.+/.test(image)) {
-      errors.push('Image must be a valid URL if provided');
-    }
-  }
-
-  // Description validation (only if provided)
-  if (description !== undefined) {
-    if (!description || typeof description !== 'string' || description.trim().length < 10) {
-      errors.push('Description must be at least 10 characters long if provided');
-    }
-  }
-
-  // Category ID validation (only if provided)
-  if (categoryId !== undefined) {
-    if (!categoryId || typeof categoryId !== 'string' || !categoryId.match(/^[0-9a-fA-F]{24}$/)) {
-      errors.push('Category ID must be a valid ObjectId if provided');
-    }
-  }
-
-  // Subcategory ID validation (only if provided)
-  if (subcategoryId !== undefined && subcategoryId !== null) {
-    if (!subcategoryId.match(/^[0-9a-fA-F]{24}$/)) {
-      errors.push('Subcategory ID must be a valid ObjectId if provided');
-    }
-  }
-
-  // Tax applicability validation (only if provided)
-  if (taxApplicability !== undefined) {
-    if (typeof taxApplicability !== 'boolean') {
-      errors.push('Tax applicability must be a boolean if provided');
-    }
-  }
-
-  // Tax validation (only if tax is applicable)
-  if (taxApplicability === true || (taxApplicability === undefined && tax !== undefined)) {
-    if (tax !== undefined) {
-      if (typeof tax !== 'number' || tax < 0 || tax > 100) {
-        errors.push('Tax must be between 0 and 100 when applicable');
-      }
-    }
-    if (taxType !== undefined) {
-      if (!['percentage', 'fixed'].includes(taxType)) {
-        errors.push('Tax type must be either "percentage" or "fixed"');
-      }
-    }
-  }
-
-  // Base amount validation (only if provided)
-  if (baseAmount !== undefined) {
-    if (typeof baseAmount !== 'number' || baseAmount < 0) {
-      errors.push('Base amount must be a positive number if provided');
-    }
-  }
-
-  // Discount validation (only if provided)
-  if (discount !== undefined) {
-    if (typeof discount !== 'number' || discount < 0) {
-      errors.push('Discount must be a positive number if provided');
-    }
-    // If both baseAmount and discount are in the update, validate their relationship
-    if (baseAmount !== undefined && discount > baseAmount) {
-      errors.push('Discount cannot be greater than base amount');
-    }
-  }
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed',
-      errors
-    });
-  }
-
-  next();
-};
+const validateItemPartial = createValidationMiddleware(itemPartialSchema);
 
 module.exports = {
   validateCategory,

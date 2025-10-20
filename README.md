@@ -2,7 +2,16 @@
 
 A comprehensive Node.js backend server for restaurant menu management with categories, subcategories, and items. Built with Express.js and MongoDB.
 
-## 🚀 Features
+## �️ Tech Stack
+
+- **Node.js** - Runtime environment
+- **Express.js** - Web framework
+- **MongoDB** - NoSQL database
+- **Mongoose** - MongoDB object modeling
+- **Zod** - Schema validation library
+- **dotenv** - Environment variable management
+
+## �🚀 Features
 
 - **Category Management**: Create, read, update, and delete menu categories
 - **SubCategory Management**: Organize items under categories with optional subcategories
